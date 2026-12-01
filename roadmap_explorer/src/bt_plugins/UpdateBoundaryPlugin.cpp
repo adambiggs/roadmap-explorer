@@ -29,6 +29,15 @@
 
 namespace roadmap_explorer
 {
+    // The latest boundary from the topic. The subscription callback owns a
+    // reference, so a callback still running while its tree is destroyed for
+    // the next session writes here, never into the destroyed node.
+    struct LatestBoundary
+    {
+        std::mutex mutex;
+        geometry_msgs::msg::PolygonStamped::SharedPtr boundary;
+    };
+
     class UpdateBoundaryPolygonBT : public BT::SyncActionNode
     {
     public:
@@ -45,12 +54,13 @@ namespace roadmap_explorer
             ros_node_ptr_ = ros_node_ptr;
             if (!topic_.empty()) {
                 // Latched, so a boundary published before the session starts is received.
+                std::shared_ptr<LatestBoundary> latest = latest_;
                 boundary_sub_ = ros_node_ptr_->create_subscription<geometry_msgs::msg::PolygonStamped>(
                     topic_,
                     rclcpp::QoS(1).reliable().transient_local(),
-                    [this](geometry_msgs::msg::PolygonStamped::SharedPtr msg) {
-                        std::lock_guard<std::mutex> lock(boundary_mutex_);
-                        latest_boundary_ = msg;
+                    [latest](geometry_msgs::msg::PolygonStamped::SharedPtr msg) {
+                        std::lock_guard<std::mutex> lock(latest->mutex);
+                        latest->boundary = msg;
                     });
             }
             LOG_DEBUG("UpdateBoundaryPolygonBT Constructor");
@@ -62,8 +72,8 @@ namespace roadmap_explorer
             if (!topic_.empty()) {
                 geometry_msgs::msg::PolygonStamped::SharedPtr latest;
                 {
-                    std::lock_guard<std::mutex> lock(boundary_mutex_);
-                    latest = latest_boundary_;
+                    std::lock_guard<std::mutex> lock(latest_->mutex);
+                    latest = latest_->boundary;
                 }
                 if (!latest) {
                     // The subscription is new with each session; its latched message
@@ -106,8 +116,7 @@ namespace roadmap_explorer
         std::vector<double> config_;
         std::string topic_;
         rclcpp::Subscription<geometry_msgs::msg::PolygonStamped>::SharedPtr boundary_sub_;
-        std::mutex boundary_mutex_;
-        geometry_msgs::msg::PolygonStamped::SharedPtr latest_boundary_;
+        std::shared_ptr<LatestBoundary> latest_ = std::make_shared<LatestBoundary>();
     };
 
     
