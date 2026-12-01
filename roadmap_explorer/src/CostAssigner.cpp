@@ -111,6 +111,22 @@ bool CostAssigner::populateFrontierCosts(
   return assignCosts(requestData->frontier_list, requestData->start_pose.pose, canceled, used_one_turn);
 }
 
+namespace
+{
+// Even-odd ray casting: whether (x, y) lies inside the closed polygon.
+bool insidePolygon(const std::vector<geometry_msgs::msg::Point32> & points, double x, double y)
+{
+  bool inside = false;
+  for (size_t i = 0, j = points.size() - 1; i < points.size(); j = i++) {
+    const double xi = points[i].x, yi = points[i].y, xj = points[j].x, yj = points[j].y;
+    if ((yi > y) != (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) {
+      inside = !inside;
+    }
+  }
+  return inside;
+}
+}  // namespace
+
 void CostAssigner::updateBoundaryPolygon(geometry_msgs::msg::PolygonStamped & explore_boundary)
 {
   geometry_msgs::msg::Polygon polygon;
@@ -124,6 +140,10 @@ void CostAssigner::updateBoundaryPolygon(geometry_msgs::msg::PolygonStamped & ex
     in.point = nav2_costmap_2d::toPoint(point32);
     polygon.points.push_back(nav2_costmap_2d::toPoint32(in.point));
   }
+
+  // Each update replaces the last boundary.
+  polygon_xy_min_max_.clear();
+  boundary_points_ = polygon.points;
 
   // if empty boundary provided, set to whole map
   if (polygon.points.empty()) {
@@ -280,6 +300,11 @@ bool CostAssigner::prepareFrontier(FrontierPtr & frontier)
       goal_point.x > polygon_xy_min_max_[2] ||
       goal_point.y > polygon_xy_min_max_[3]) {
     LOG_DEBUG("Frontier is outside of the polygon, skipping.");
+    setFrontierUnachievable(frontier);
+    return false;
+  }
+  if (boundary_points_.size() >= 3 && !insidePolygon(boundary_points_, goal_point.x, goal_point.y)) {
+    LOG_DEBUG("Frontier is inside the polygon's box but outside the polygon, skipping.");
     setFrontierUnachievable(frontier);
     return false;
   }
