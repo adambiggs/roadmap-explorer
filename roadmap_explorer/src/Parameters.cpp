@@ -156,6 +156,10 @@ void ParameterHandler::makeParameters(std::shared_ptr<nav2_util::LifecycleNode> 
   nav2_util::declare_parameter_if_not_declared(
     node, "explorationBT.exploration_boundary", rclcpp::ParameterValue(
       default_exploration_boundary));
+  // When set, the boundary is the latest polygon on this topic instead of
+  // exploration_boundary, so it can change while a session runs.
+  nav2_util::declare_parameter_if_not_declared(
+    node, "explorationBT.exploration_boundary_topic", rclcpp::ParameterValue(std::string("")));
   nav2_util::declare_parameter_if_not_declared(
     node,
     "explorationBT.abort_exploration_on_nav2_abort", rclcpp::ParameterValue(
@@ -169,6 +173,8 @@ void ParameterHandler::makeParameters(std::shared_ptr<nav2_util::LifecycleNode> 
     node->get_parameter("explorationBT.bt_xml_path").as_string();
   parameter_map_["explorationBT.exploration_boundary"] =
     node->get_parameter("explorationBT.exploration_boundary").as_double_array();
+  parameter_map_["explorationBT.exploration_boundary_topic"] =
+    node->get_parameter("explorationBT.exploration_boundary_topic").as_string();
   parameter_map_["explorationBT.abort_exploration_on_nav2_abort"] =
     node->get_parameter("explorationBT.abort_exploration_on_nav2_abort").as_bool();
 

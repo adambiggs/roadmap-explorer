@@ -127,6 +127,9 @@ private:
   // min_x, min_y, max_x, max_y
   std::vector<double> polygon_xy_min_max_;
 
+  // The boundary itself; empty for the whole map, which the box above covers.
+  std::vector<geometry_msgs::msg::Point32> boundary_points_;
+
   nav2_costmap_2d::LayeredCostmap * layered_costmap_;
   nav2_costmap_2d::Costmap2D * costmap_;
   std::shared_ptr<nav2_costmap_2d::Costmap2DROS> explore_costmap_ros_;
