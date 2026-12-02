@@ -14,7 +14,17 @@ namespace
 {
 using Outcome = GoalCommitment::Outcome;
 
-constexpr GoalCommitment::Settings kSettings{1.0, 30.0, 0.25, 300.0, 3};
+// No grace, so a goal missing from one search is lost at once.
+constexpr GoalCommitment::Settings kSettings{1.0, 30.0, 0.25, 300.0, 3, 0.0, 1.5};
+constexpr GoalCommitment::Settings kGrace{1.0, 30.0, 0.25, 300.0, 3, 3.0, 1.5};
+
+geometry_msgs::msg::Point at(double x, double y)
+{
+  geometry_msgs::msg::Point p;
+  p.x = x;
+  p.y = y;
+  return p;
+}
 
 FrontierPtr frontier(double x, double y)
 {
@@ -28,10 +38,12 @@ FrontierPtr frontier(double x, double y)
 class GoalCommitmentTest : public ::testing::Test
 {
 protected:
-  GoalCommitment::Decision keep(const std::vector<FrontierPtr> & frontiers, double now)
+  GoalCommitment::Decision keep(
+    const std::vector<FrontierPtr> & frontiers, double now,
+    const GoalCommitment::Settings & settings = kSettings, geometry_msgs::msg::Point robot = at(0, 0))
   {
     return commitment_.keep(
-      frontiers, [this](const FrontierPtr & f) {return remaining_.at(f);}, now, kSettings);
+      frontiers, [this](const FrontierPtr & f) {return remaining_.at(f);}, robot, now, settings);
   }
 
   GoalCommitment commitment_;
@@ -129,14 +141,17 @@ TEST_F(GoalCommitmentTest, ProgressRestartsTheStuckTimer)
 TEST_F(GoalCommitmentTest, RefusesSettingsThatAreNotPositive)
 {
   const auto remaining = [](const FrontierPtr &) {return 1.0;};
-  for (const auto settings : {GoalCommitment::Settings{0.0, 30.0, 0.25, 300.0, 3},
-      GoalCommitment::Settings{1.0, -1.0, 0.25, 300.0, 3},
-      GoalCommitment::Settings{1.0, 30.0, std::numeric_limits<double>::quiet_NaN(), 300.0, 3},
-      GoalCommitment::Settings{1.0, 30.0, 0.25, 0.0, 3},
-      GoalCommitment::Settings{1.0, 30.0, 0.25, 300.0, 0}})
+  for (const auto settings : {GoalCommitment::Settings{0.0, 30.0, 0.25, 300.0, 3, 3.0, 1.5},
+      GoalCommitment::Settings{1.0, -1.0, 0.25, 300.0, 3, 3.0, 1.5},
+      GoalCommitment::Settings{1.0, 30.0, std::numeric_limits<double>::quiet_NaN(), 300.0, 3, 3.0,
+        1.5},
+      GoalCommitment::Settings{1.0, 30.0, 0.25, 0.0, 3, 3.0, 1.5},
+      GoalCommitment::Settings{1.0, 30.0, 0.25, 300.0, 0, 3.0, 1.5},
+      GoalCommitment::Settings{1.0, 30.0, 0.25, 300.0, 3, -1.0, 1.5},
+      GoalCommitment::Settings{1.0, 30.0, 0.25, 300.0, 3, 3.0, 0.0}})
   {
     EXPECT_THROW(GoalCommitment::validate(settings), RoadmapExplorerException);
-    EXPECT_THROW(commitment_.keep({}, remaining, 0.0, settings), RoadmapExplorerException);
+    EXPECT_THROW(commitment_.keep({}, remaining, at(0, 0), 0.0, settings), RoadmapExplorerException);
     EXPECT_THROW(commitment_.holdBack({}, 0.0, settings), RoadmapExplorerException);
   }
 }
@@ -216,17 +231,73 @@ TEST_F(GoalCommitmentTest, CountsAttemptsAtTheCommittedPointDespiteDrift)
 
 TEST_F(GoalCommitmentTest, GivingUpMarksEveryFrontierAtTheGoal)
 {
-  constexpr GoalCommitment::Settings once{1.0, 30.0, 0.25, 300.0, 1};
+  constexpr GoalCommitment::Settings once{1.0, 30.0, 0.25, 300.0, 1, 0.0, 1.5};
   auto goal = frontier(5.0, 0.0);
   commitment_.commit(goal, 5.0, 0.0);
   auto neighbour = frontier(5.6, 0.3);
   auto other = frontier(-3.0, 0.0);
   const auto decision = commitment_.keep(
-    {goal, neighbour, other}, [](const FrontierPtr &) {return 5.0;}, 30.0, once);
+    {goal, neighbour, other}, [](const FrontierPtr &) {return 5.0;}, at(0, 0), 30.0, once);
   ASSERT_EQ(decision.outcome, Outcome::GivenUp);
   EXPECT_TRUE(goal->isBlacklisted());
   EXPECT_TRUE(neighbour->isBlacklisted());
   EXPECT_FALSE(other->isBlacklisted());
+}
+
+TEST_F(GoalCommitmentTest, KeepsTheGoalWhileItIsMissingForLessThanTheGrace)
+{
+  auto goal = frontier(5.0, 0.0);
+  commitment_.commit(goal, 5.0, 0.0);
+  auto other = frontier(-3.0, 0.0);
+  remaining_ = {{other, 3.0}};
+  // Dropped by two searches, then found again: the goal never changes.
+  for (double now : {1.0, 2.0}) {
+    const auto decision = keep({other}, now, kGrace);
+    EXPECT_EQ(decision.outcome, Outcome::Kept) << now;
+    EXPECT_EQ(decision.frontier, goal) << now;
+  }
+  auto back = frontier(5.1, 0.0);
+  remaining_[back] = 4.0;
+  EXPECT_EQ(keep({other, back}, 3.0, kGrace).frontier, back);
+
+  // The grace starts again with each loss.
+  EXPECT_EQ(keep({other}, 5.0, kGrace).outcome, Outcome::Kept);
+  EXPECT_EQ(keep({other}, 7.9, kGrace).outcome, Outcome::Kept);
+  const auto decision = keep({other}, 8.0, kGrace);
+  EXPECT_EQ(decision.outcome, Outcome::Lost);
+  EXPECT_EQ(decision.frontier, back);
+}
+
+TEST_F(GoalCommitmentTest, LosesTheGoalAtOnceWhenItIsBlacklisted)
+{
+  commitment_.commit(frontier(5.0, 0.0), 5.0, 0.0);
+  auto failed = frontier(5.1, 0.0);
+  failed->setBlacklisted(true);
+  EXPECT_EQ(keep({failed}, 1.0, kGrace).outcome, Outcome::Lost);
+}
+
+TEST_F(GoalCommitmentTest, DoesNotReturnToAReachedGoal)
+{
+  auto goal = frontier(5.0, 0.0);
+  commitment_.commit(goal, 5.0, 0.0);
+  // Within 1 m the explorer no longer finds the frontier achievable.
+  auto close = frontier(5.0, 0.1);
+  close->setAchievability(false);
+  const auto decision = keep({close}, 10.0, kGrace, at(4.1, 0.0));
+  EXPECT_EQ(decision.outcome, Outcome::Reached);
+  EXPECT_EQ(decision.frontier, goal);
+
+  // Driving away makes it achievable again, but it is held back for good.
+  auto again = frontier(5.3, 0.2);
+  auto other = frontier(-3.0, 0.0);
+  commitment_.holdBack({again, other}, 2000.0, kGrace);
+  EXPECT_TRUE(again->isBlacklisted());
+  EXPECT_FALSE(other->isBlacklisted());
+
+  // Even when it is the only frontier left.
+  auto only = frontier(5.3, 0.2);
+  commitment_.holdBack({only}, 2001.0, kGrace);
+  EXPECT_TRUE(only->isBlacklisted());
 }
 }  // namespace
 }  // namespace roadmap_explorer

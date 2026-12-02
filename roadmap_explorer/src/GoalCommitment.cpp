@@ -37,6 +37,11 @@ void GoalCommitment::validate(const Settings & settings)
   requirePositive(settings.stuck_timeout, "goal_stuck_timeout");
   requirePositive(settings.min_progress, "goal_min_progress");
   requirePositive(settings.retry_cooldown, "goal_retry_cooldown");
+  requirePositive(settings.reached_radius, "goal_reached_radius");
+  if (!std::isfinite(settings.lost_grace) || settings.lost_grace < 0.0) {
+    throw RoadmapExplorerException(
+            "fullPathOptimizer.goal_lost_grace must be finite and not negative");
+  }
   if (settings.max_attempts < 1) {
     throw RoadmapExplorerException("fullPathOptimizer.goal_max_attempts must be at least 1");
   }
@@ -50,6 +55,14 @@ void GoalCommitment::holdBack(
   bool other_left = false;
   for (const auto & frontier : frontiers) {
     if (!available(frontier)) {
+      continue;
+    }
+    const auto visited = std::any_of(
+      reached_.begin(), reached_.end(), [&](const geometry_msgs::msg::Point & point) {
+        return offset(frontier->getGoalPoint(), point) <= settings.match_radius;
+      });
+    if (visited) {
+      frontier->setBlacklisted(true);
       continue;
     }
     const auto cooling = std::any_of(
@@ -73,8 +86,8 @@ void GoalCommitment::holdBack(
 }
 
 GoalCommitment::Decision GoalCommitment::keep(
-  const std::vector<FrontierPtr> & frontiers, const Remaining & remaining, double now,
-  const Settings & settings)
+  const std::vector<FrontierPtr> & frontiers, const Remaining & remaining,
+  const geometry_msgs::msg::Point & robot, double now, const Settings & settings)
 {
   validate(settings);
   if (!anchor_) {
@@ -95,10 +108,28 @@ GoalCommitment::Decision GoalCommitment::keep(
   }
   if (!match) {
     auto lost = last_;
+    // A frontier blacklisted there (Nav2 failed on it) ends the goal at once.
+    const auto blacklisted = std::any_of(
+      frontiers.begin(), frontiers.end(), [&](const FrontierPtr & frontier) {
+        return frontier->isBlacklisted() &&
+               offset(frontier->getGoalPoint(), *anchor_) <= settings.match_radius;
+      });
+    if (offset(robot, lost->getGoalPoint()) <= settings.reached_radius) {
+      reached_.push_back(lost->getGoalPoint());
+      clear();
+      return {Outcome::Reached, lost};
+    }
+    if (!lost_at_) {
+      lost_at_ = now;
+    }
+    if (!blacklisted && now - *lost_at_ < settings.lost_grace) {
+      return {Outcome::Kept, lost};
+    }
     clear();
     return {Outcome::Lost, lost};
   }
 
+  lost_at_.reset();
   last_ = match;
   const double distance = remaining(match);
   if (distance <= reference_ - settings.min_progress) {
@@ -149,12 +180,14 @@ void GoalCommitment::commit(const FrontierPtr & frontier, double remaining, doub
   last_ = frontier;
   reference_ = remaining;
   progress_at_ = now;
+  lost_at_.reset();
 }
 
 void GoalCommitment::clear()
 {
   anchor_.reset();
   last_.reset();
+  lost_at_.reset();
 }
 
 }  // namespace roadmap_explorer
