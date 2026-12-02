@@ -63,3 +63,18 @@ target_link_libraries(test_bt_plugin_integration
   roadmap_explorer_utils
   roadmap_explorer_bt_plugins
 )
+
+
+# Test for UpdateBoundaryPlugin's boundary topic on an intra-process node
+ament_add_gtest(test_update_boundary_plugin
+  test_update_boundary_plugin.cpp
+)
+ament_target_dependencies(test_update_boundary_plugin
+  ${dependencies}
+)
+target_link_libraries(test_update_boundary_plugin
+  roadmap_explorer_core
+  roadmap_explorer_frontier
+  roadmap_explorer_utils
+  roadmap_explorer_bt_plugins
+)
