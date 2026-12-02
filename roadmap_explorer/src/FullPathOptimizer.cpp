@@ -109,7 +109,9 @@ GoalCommitment::Settings FullPathOptimizer::commitmentSettings() const
     parameterInstance.getValue<double>("fullPathOptimizer.goal_stuck_timeout"),
     parameterInstance.getValue<double>("fullPathOptimizer.goal_min_progress"),
     parameterInstance.getValue<double>("fullPathOptimizer.goal_retry_cooldown"),
-    parameterInstance.getValue<int64_t>("fullPathOptimizer.goal_max_attempts")};
+    parameterInstance.getValue<int64_t>("fullPathOptimizer.goal_max_attempts"),
+    parameterInstance.getValue<double>("fullPathOptimizer.goal_lost_grace"),
+    parameterInstance.getValue<double>("fullPathOptimizer.goal_reached_radius")};
 }
 
 double FullPathOptimizer::calculatePathLength(std::vector<FrontierPtr> & path)
@@ -438,7 +440,8 @@ bool FullPathOptimizer::getNextGoal(
   // Stay with the committed goal while it lasts. Comparing it with better
   // candidates each search made the robot alternate between two frontiers.
   abandonedFrontier.reset();
-  const auto decision = goal_commitment_.keep(frontier_list, remaining, now, commitment_settings);
+  const auto decision = goal_commitment_.keep(
+    frontier_list, remaining, robotP.pose.position, now, commitment_settings);
   switch (decision.outcome) {
     case GoalCommitment::Outcome::Kept:
       LOG_DEBUG("Keeping exploration goal " << decision.frontier);
@@ -454,9 +457,14 @@ bool FullPathOptimizer::getNextGoal(
       }
       return true;
     case GoalCommitment::Outcome::Lost:
-      LOG_INFO(
-        "Exploration goal " << decision.frontier <<
-          " is no longer an achievable frontier. Choosing a new goal.");
+      LOG_HIGHLIGHT(
+        "Exploration goal " << decision.frontier << " has not been an achievable frontier for " <<
+          commitment_settings.lost_grace << " s. Choosing a new goal.");
+      break;
+    case GoalCommitment::Outcome::Reached:
+      LOG_HIGHLIGHT(
+        "Reached exploration goal " << decision.frontier <<
+          ". Not returning to frontiers there. Choosing a new goal.");
       break;
     case GoalCommitment::Outcome::SetAside:
       LOG_WARN(
@@ -501,7 +509,7 @@ bool FullPathOptimizer::getNextGoal(
       rosVisualizerInstance.visualizePath("global_repositioning_path", globalReposPath);
 
       goal_commitment_.commit(nextFrontier, remaining(nextFrontier), now);
-      LOG_INFO("Committing to global repositioning goal " << nextFrontier);
+      LOG_HIGHLIGHT("Committing to global repositioning goal " << nextFrontier);
 
       return true;
     } else {
@@ -546,7 +554,7 @@ bool FullPathOptimizer::getNextGoal(
   // 0 is robot pose. Commit to the first frontier in the path.
   nextFrontier = bestFrontierWaypoint[1];
   goal_commitment_.commit(nextFrontier, remaining(nextFrontier), now);
-  LOG_INFO("Committing to exploration goal " << nextFrontier);
+  LOG_HIGHLIGHT("Committing to exploration goal " << nextFrontier);
   return true;
 }
 

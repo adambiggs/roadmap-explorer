@@ -46,6 +46,8 @@ roadmap_explorer_node:
       goal_min_progress: 0.25  # Metres closer to the committed goal that count as progress
       goal_retry_cooldown: 300.0  # Seconds a goal given up for lack of progress waits before it can be chosen again, unless no other frontier is left
       goal_max_attempts: 3  # Blacklist a goal for good when it is given up this many times
+      goal_lost_grace: 3.0  # Seconds the committed goal is kept after its frontier stops being found, so one search does not change it
+      goal_reached_radius: 1.5  # The goal counts as reached when lost within this distance of the robot; frontiers left there are not chosen again. Keep it above closeness_rejection_threshold
 
     explorationBT:
       bt_sleep_ms: 70
