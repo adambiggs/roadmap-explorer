@@ -116,6 +116,7 @@ TEST_F(StickyExplorationGoalTest, KeepsOneGoalWhileTwoFrontiersTradeTheLead)
 
 TEST_F(StickyExplorationGoalTest, ChoosesANewGoalWhenTheCommittedFrontierIsGone)
 {
+  parameterInstance.setValue("fullPathOptimizer.goal_lost_grace", 0.0);
   ASSERT_TRUE(east(next(search(0))));
   auto explored = search(1);
   explored.front()->setAchievability(false);
@@ -124,10 +125,43 @@ TEST_F(StickyExplorationGoalTest, ChoosesANewGoalWhenTheCommittedFrontierIsGone)
   EXPECT_FALSE(east(next(search(2))));
 }
 
+TEST_F(StickyExplorationGoalTest, KeepsTheGoalThroughASearchThatMissesIt)
+{
+  ASSERT_TRUE(east(next(search(0))));
+  auto missed = search(1);
+  missed.front()->setAchievability(false);
+  EXPECT_TRUE(east(next(missed)));
+  EXPECT_TRUE(east(next(search(2))));
+}
+
+// Tombo drives to the east frontier, which the sensors cannot clear, and the
+// explorer drops it within a metre. Heading west, a search misses the west
+// frontier once while the east one, now behind the robot, is achievable and
+// nearer again.
+TEST_F(StickyExplorationGoalTest, DoesNotTurnBackToAFrontierItReached)
+{
+  ASSERT_TRUE(east(next(search(0))));
+  robot_.pose.position.x = 12.2;
+  auto arrived = search(1);
+  arrived.front()->setAchievability(false);
+  ASSERT_FALSE(east(next(arrived)));
+
+  robot_.pose.position.x = 11.0;
+  auto behind = search(2);
+  behind.front()->setPathLength(2.0);
+  behind.front()->setPathLengthInM(2.0);
+  behind.back()->setAchievability(false);
+  EXPECT_FALSE(east(next(behind)));
+  for (int cycle = 3; cycle < 8; ++cycle) {
+    EXPECT_FALSE(east(next(search(cycle)))) << "turned back on search " << cycle;
+  }
+}
+
 TEST_F(StickyExplorationGoalTest, SetsAsideAGoalWithNoProgressAndRetriesItAfterTheCooldown)
 {
   parameterInstance.setValue("fullPathOptimizer.goal_stuck_timeout", 0.2);
   parameterInstance.setValue("fullPathOptimizer.goal_retry_cooldown", 0.5);
+  parameterInstance.setValue("fullPathOptimizer.goal_lost_grace", 0.0);
   ASSERT_TRUE(east(next(search(0))));
   EXPECT_TRUE(east(next(search(1))));
 
