@@ -54,14 +54,19 @@ namespace roadmap_explorer
             ros_node_ptr_ = ros_node_ptr;
             if (!topic_.empty()) {
                 // Latched, so a boundary published before the session starts is received.
+                // The explorer's node uses intra-process comms, which rclcpp refuses
+                // for a transient_local subscription, so this one goes inter-process.
                 std::shared_ptr<LatestBoundary> latest = latest_;
+                rclcpp::SubscriptionOptions options;
+                options.use_intra_process_comm = rclcpp::IntraProcessSetting::Disable;
                 boundary_sub_ = ros_node_ptr_->create_subscription<geometry_msgs::msg::PolygonStamped>(
                     topic_,
                     rclcpp::QoS(1).reliable().transient_local(),
                     [latest](geometry_msgs::msg::PolygonStamped::SharedPtr msg) {
                         std::lock_guard<std::mutex> lock(latest->mutex);
                         latest->boundary = msg;
-                    });
+                    },
+                    options);
             }
             LOG_DEBUG("UpdateBoundaryPolygonBT Constructor");
         }
