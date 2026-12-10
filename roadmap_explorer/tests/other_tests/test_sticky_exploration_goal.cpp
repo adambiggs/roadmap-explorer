@@ -25,6 +25,9 @@ FrontierPtr frontier(double x, double y, double path_length = 0.0)
   f->setAchievability(true);
   f->setPathLength(path_length);
   f->setPathLengthInM(path_length);
+  // As the frontier search and cost assigner give every frontier.
+  f->setSize(10);
+  f->setGoalOrientation(0.0);
   return f;
 }
 
