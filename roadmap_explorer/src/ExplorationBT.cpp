@@ -282,6 +282,9 @@ uint16_t RoadmapExplorationBT::tickOnceWithSleep(const std::function<bool()> & c
 
   const auto plan_failures = frontierRoadmapInstance.takePlanFailures();
   // The root also returns RUNNING from nodes before frontier scoring, such as the bootstrap walk.
+  if (blackboard->get<bool>("achievable_frontier_found")) {
+    reached_any_frontier_ = true;
+  }
   if (unreachable_episode_active_ && blackboard->get<bool>("achievable_frontier_found")) {
     endUnreachableEpisode("Found an achievable frontier");
   }
@@ -324,9 +327,15 @@ uint16_t RoadmapExplorationBT::tickOnceWithSleep(const std::function<bool()> & c
       ++unreachable_searches_;
       unreachable_failed_plans_ += plan_failures.count;
       if (!incrementFrontierSearchDistance()) {
-        endUnreachableEpisode(
-          "No achievable frontiers within the maximum search distance: exploration is complete");
-        return_value = ExploreActionResult::NO_MORE_REACHABLE_FRONTIERS;
+        if (reached_any_frontier_) {
+          endUnreachableEpisode(
+            "No achievable frontiers within the maximum search distance: exploration is complete");
+          return_value = ExploreActionResult::NO_MORE_REACHABLE_FRONTIERS;
+        } else {
+          endUnreachableEpisode(
+            "No frontier was ever reachable from the robot: exploration failed");
+          return_value = ExploreActionResult::NO_REACHABLE_FRONTIER;
+        }
       }
     } else if (blackboard->get<ExplorationErrorCode>("error_code_id") ==
       ExplorationErrorCode::FULL_PATH_OPTIMIZATION_FAILURE)

@@ -120,6 +120,9 @@ private:
   bool unreachable_episode_active_ = false;
   std::size_t unreachable_searches_ = 0;
   std::size_t unreachable_failed_plans_ = 0;
+  // Whether any search in this session found an achievable frontier. Without one, running
+  // out of reachable frontiers means the robot could not start, not that it finished.
+  bool reached_any_frontier_ = false;
 };
 }
 

@@ -279,6 +279,12 @@ void ExplorationServer::execute(const std::shared_ptr<GoalHandleExplore> goal_ha
         result->error_code = ExploreActionResult::NO_MORE_REACHABLE_FRONTIERS;
         terminateGoal(ActionTerminalState::SUCCEED, goal_handle, result);
         return;
+      } else if (error_code == ExploreActionResult::NO_REACHABLE_FRONTIER) {
+        LOG_ERROR("No frontier was ever reachable from the robot, aborting");
+        result->success = false;
+        result->error_code = ExploreActionResult::NO_REACHABLE_FRONTIER;
+        terminateGoal(ActionTerminalState::ABORT, goal_handle, result);
+        return;
       } else if (error_code == ExploreActionResult::NAV2_INTERNAL_FAULT) {
         LOG_ERROR("Internal fault during exploration, aborting");
         result->success = false;
