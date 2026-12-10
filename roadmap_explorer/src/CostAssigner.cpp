@@ -280,31 +280,32 @@ void CostAssigner::initializePlugins()
   }
 }
 
+bool CostAssigner::excludes(const geometry_msgs::msg::Point & point)
+{
+  {
+    std::lock_guard<std::mutex> lock(blacklist_mutex_);
+    const auto blacklisted = std::any_of(
+      frontier_blacklist_.begin(), frontier_blacklist_.end(),
+      [&](const geometry_msgs::msg::Point & prohibited) {
+        return std::hypot(point.x - prohibited.x, point.y - prohibited.y) <= blacklist_radius_;
+      });
+    if (blacklisted) {
+      return true;
+    }
+  }
+  if (polygon_xy_min_max_.size() == 4 &&
+    (point.x < polygon_xy_min_max_[0] || point.y < polygon_xy_min_max_[1] ||
+    point.x > polygon_xy_min_max_[2] || point.y > polygon_xy_min_max_[3]))
+  {
+    return true;
+  }
+  return boundary_points_.size() >= 3 && !insidePolygon(boundary_points_, point.x, point.y);
+}
+
 bool CostAssigner::prepareFrontier(FrontierPtr & frontier)
 {
-  const auto goal_point = frontier->getGoalPoint();
-  const auto blacklisted = std::any_of(
-    frontier_blacklist_.begin(), frontier_blacklist_.end(),
-    [&](const geometry_msgs::msg::Point & prohibited) {
-      return std::hypot(goal_point.x - prohibited.x, goal_point.y - prohibited.y) <=
-             blacklist_radius_;
-    });
-  if (blacklisted) {
-    setFrontierUnachievable(frontier);
-    return false;
-  }
-
-  // Check if frontier is outside polygon
-  if (goal_point.x < polygon_xy_min_max_[0] ||
-      goal_point.y < polygon_xy_min_max_[1] ||
-      goal_point.x > polygon_xy_min_max_[2] ||
-      goal_point.y > polygon_xy_min_max_[3]) {
-    LOG_DEBUG("Frontier is outside of the polygon, skipping.");
-    setFrontierUnachievable(frontier);
-    return false;
-  }
-  if (boundary_points_.size() >= 3 && !insidePolygon(boundary_points_, goal_point.x, goal_point.y)) {
-    LOG_DEBUG("Frontier is inside the polygon's box but outside the polygon, skipping.");
+  if (excludes(frontier->getGoalPoint())) {
+    LOG_DEBUG("Frontier is blacklisted or outside the exploration boundary, skipping.");
     setFrontierUnachievable(frontier);
     return false;
   }

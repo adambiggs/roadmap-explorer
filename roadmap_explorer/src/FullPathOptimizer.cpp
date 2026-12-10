@@ -406,7 +406,8 @@ bool FullPathOptimizer::getNextGoal(
   std::vector<FrontierPtr> & frontier_list,
   FrontierPtr & nextFrontier,
   FrontierPtr & abandonedFrontier,
-  geometry_msgs::msg::PoseStamped & robotP, bool used_one_turn)
+  geometry_msgs::msg::PoseStamped & robotP, bool used_one_turn,
+  const GoalCommitment::Excluded & excluded)
 {
   num_frontiers_in_local_area = parameterInstance.getValue<double>(
     "fullPathOptimizer.num_frontiers_in_local_area");
@@ -427,7 +428,8 @@ bool FullPathOptimizer::getNextGoal(
   // candidates each search made the robot alternate between two frontiers.
   abandonedFrontier.reset();
   const auto decision = goal_commitment_.keep(
-    frontier_list, remaining, robotP.pose.position, now, commitment_settings);
+    frontier_list, remaining, robotP.pose.position, now, commitment_settings, excluded);
+  reportEnd(decision, commitment_settings);
   switch (decision.outcome) {
     case GoalCommitment::Outcome::Kept:
       LOG_DEBUG("Keeping exploration goal " << decision.frontier);
@@ -459,29 +461,10 @@ bool FullPathOptimizer::getNextGoal(
         rosVisualizerInstance.visualizePath("full_path", keptPath);
       }
       return true;
-    case GoalCommitment::Outcome::Lost:
-      LOG_HIGHLIGHT(
-        "Exploration goal " << decision.frontier << " has not been an achievable frontier for " <<
-          commitment_settings.lost_grace << " s. Choosing a new goal.");
-      break;
-    case GoalCommitment::Outcome::Reached:
-      LOG_HIGHLIGHT(
-        "Reached exploration goal " << decision.frontier <<
-          ". Not returning to frontiers there. Choosing a new goal.");
-      break;
-    case GoalCommitment::Outcome::SetAside:
-      LOG_WARN(
-        "No progress toward exploration goal " << decision.frontier << " for " <<
-          commitment_settings.stuck_timeout << " s. Setting it aside for " <<
-          commitment_settings.retry_cooldown << " s and choosing a new goal.");
-      break;
     case GoalCommitment::Outcome::GivenUp:
-      LOG_WARN(
-        "No progress toward exploration goal " << decision.frontier << " on attempt " <<
-          commitment_settings.max_attempts << ". Blacklisting it and choosing a new goal.");
       abandonedFrontier = decision.frontier;
       break;
-    case GoalCommitment::Outcome::None:
+    default:
       break;
   }
   goal_commitment_.holdBack(frontier_list, now, commitment_settings);
@@ -559,6 +542,53 @@ bool FullPathOptimizer::getNextGoal(
   goal_commitment_.commit(nextFrontier, remaining(nextFrontier), now);
   LOG_HIGHLIGHT("Committing to exploration goal " << nextFrontier);
   return true;
+}
+
+void FullPathOptimizer::noteSearchWithoutGoal(
+  const std::vector<FrontierPtr> & frontier_list, const geometry_msgs::msg::PoseStamped & robotP,
+  const GoalCommitment::Excluded & excluded)
+{
+  const auto commitment_settings = commitmentSettings();
+  const auto decision = goal_commitment_.keep(
+    frontier_list, [](const FrontierPtr & frontier) {return frontier->getPathLengthInM();},
+    robotP.pose.position, node_->now().seconds(), commitment_settings, excluded);
+  reportEnd(decision, commitment_settings);
+}
+
+void FullPathOptimizer::reportEnd(
+  const GoalCommitment::Decision & decision, const GoalCommitment::Settings & settings) const
+{
+  switch (decision.outcome) {
+    case GoalCommitment::Outcome::Lost:
+      LOG_HIGHLIGHT(
+        "Exploration goal " << decision.frontier << " has not been an achievable frontier for " <<
+          settings.lost_grace << " s. Choosing a new goal.");
+      break;
+    case GoalCommitment::Outcome::Reached:
+      LOG_HIGHLIGHT(
+        "Reached exploration goal " << decision.frontier <<
+          ". Not returning to frontiers there. Choosing a new goal.");
+      break;
+    case GoalCommitment::Outcome::Excluded:
+      LOG_HIGHLIGHT(
+        "Exploration goal " << decision.frontier <<
+          " is blacklisted or outside the exploration boundary. Choosing a new goal.");
+      break;
+    case GoalCommitment::Outcome::SetAside:
+      LOG_WARN(
+        "No progress toward exploration goal " << decision.frontier << " for " <<
+          settings.stuck_timeout << " s. Setting it aside for " <<
+          settings.retry_cooldown << " s and choosing a new goal.");
+      break;
+    case GoalCommitment::Outcome::GivenUp:
+      LOG_WARN(
+        "No progress toward exploration goal " << decision.frontier << " on attempt " <<
+          settings.max_attempts << ". Blacklisting it and choosing a new goal.");
+      break;
+    case GoalCommitment::Outcome::Kept:
+    case GoalCommitment::Outcome::None:
+      break;
+  }
 }
 
 bool FullPathOptimizer::refineAndPublishPath(

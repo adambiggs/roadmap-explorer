@@ -57,11 +57,7 @@ void GoalCommitment::holdBack(
     if (!available(frontier)) {
       continue;
     }
-    const auto visited = std::any_of(
-      reached_.begin(), reached_.end(), [&](const geometry_msgs::msg::Point & point) {
-        return offset(frontier->getGoalPoint(), point) <= settings.match_radius;
-      });
-    if (visited) {
+    if (nearReached(frontier->getGoalPoint(), settings)) {
       frontier->setBlacklisted(true);
       continue;
     }
@@ -87,17 +83,22 @@ void GoalCommitment::holdBack(
 
 GoalCommitment::Decision GoalCommitment::keep(
   const std::vector<FrontierPtr> & frontiers, const Remaining & remaining,
-  const geometry_msgs::msg::Point & robot, double now, const Settings & settings)
+  const geometry_msgs::msg::Point & robot, double now, const Settings & settings,
+  const Excluded & excluded)
 {
   validate(settings);
   if (!anchor_) {
     return {Outcome::None, nullptr};
   }
 
+  const auto at_goal = [&](const FrontierPtr & frontier) {
+      return offset(frontier->getGoalPoint(), *anchor_) <= settings.match_radius;
+    };
   FrontierPtr match;
   double nearest = std::numeric_limits<double>::infinity();
   for (const auto & frontier : frontiers) {
-    if (!available(frontier)) {
+    // A frontier that drifted into a reached region does not continue the goal.
+    if (!available(frontier) || nearReached(frontier->getGoalPoint(), settings)) {
       continue;
     }
     const double d = offset(frontier->getGoalPoint(), *anchor_);
@@ -108,13 +109,23 @@ GoalCommitment::Decision GoalCommitment::keep(
   }
   if (!match) {
     auto lost = last_;
-    // A frontier blacklisted there (Nav2 failed on it) ends the goal at once.
+    // Nav2 failed there, or the boundary now leaves it out: end it at once.
     const auto blacklisted = std::any_of(
       frontiers.begin(), frontiers.end(), [&](const FrontierPtr & frontier) {
-        return frontier->isBlacklisted() &&
-               offset(frontier->getGoalPoint(), *anchor_) <= settings.match_radius;
+        return frontier->isBlacklisted() && at_goal(frontier);
       });
-    if (offset(robot, lost->getGoalPoint()) <= settings.reached_radius) {
+    if (blacklisted ||
+      (excluded && (excluded(*anchor_) || excluded(lost->getGoalPoint()))))
+    {
+      clear();
+      return {Outcome::Excluded, lost};
+    }
+    // The planner drops a frontier the robot is about to reach.
+    const auto within_reach = std::any_of(
+      frontiers.begin(), frontiers.end(), [&](const FrontierPtr & frontier) {
+        return frontier->isWithinReach() && at_goal(frontier);
+      });
+    if (within_reach) {
       reached_.push_back(lost->getGoalPoint());
       clear();
       return {Outcome::Reached, lost};
@@ -122,11 +133,16 @@ GoalCommitment::Decision GoalCommitment::keep(
     if (!lost_at_) {
       lost_at_ = now;
     }
-    if (!blacklisted && now - *lost_at_ < settings.lost_grace) {
+    if (now - *lost_at_ < settings.lost_grace) {
       return {Outcome::Kept, lost};
     }
+    // Missing for the whole grace near the robot: explored on arrival.
+    const bool reached = offset(robot, lost->getGoalPoint()) <= settings.reached_radius;
+    if (reached) {
+      reached_.push_back(lost->getGoalPoint());
+    }
     clear();
-    return {Outcome::Lost, lost};
+    return {reached ? Outcome::Reached : Outcome::Lost, lost};
   }
 
   lost_at_.reset();
@@ -172,6 +188,15 @@ GoalCommitment::Decision GoalCommitment::keep(
     return {Outcome::GivenUp, match};
   }
   return {Outcome::SetAside, match};
+}
+
+bool GoalCommitment::nearReached(
+  const geometry_msgs::msg::Point & point, const Settings & settings) const
+{
+  return std::any_of(
+    reached_.begin(), reached_.end(), [&](const geometry_msgs::msg::Point & reached) {
+      return offset(point, reached) <= settings.match_radius;
+    });
 }
 
 void GoalCommitment::commit(const FrontierPtr & frontier, double remaining, double now)

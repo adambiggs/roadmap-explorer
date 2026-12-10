@@ -22,6 +22,8 @@
 #include "roadmap_explorer/bt_plugins/OptimizeFullPathPlugin.hpp"
 #include "roadmap_explorer/CostAssigner.hpp"
 #include "roadmap_explorer/Parameters.hpp"
+#include <algorithm>
+#include <cmath>
 #include <pluginlib/class_list_macros.hpp>
 #include <geometry_msgs/msg/polygon_stamped.hpp>
 
@@ -33,12 +35,14 @@ namespace roadmap_explorer
     OptimizeFullPathBT(
         const std::string & name, const BT::NodeConfiguration & config,
         std::shared_ptr<FullPathOptimizer> full_path_optimizer,
+        std::shared_ptr<CostAssigner> cost_assigner,
         std::shared_ptr<nav2_costmap_2d::Costmap2DROS> explore_costmap_ros,
         std::shared_ptr<nav2_util::LifecycleNode> node)
     : BT::SyncActionNode(name, config)
     {
         explore_costmap_ros_ = explore_costmap_ros;
         full_path_optimizer_ = full_path_optimizer;
+        cost_assigner_ = cost_assigner;
         node_ = node;
         LOG_INFO("OptimizeFullPathBT Constructor");
     }
@@ -67,16 +71,33 @@ namespace roadmap_explorer
         FrontierPtr abandonedFrontier;
         bool used_one_turn = false;
         config().blackboard->get("one_turn_recovery", used_one_turn);
+        const auto cost_assigner = cost_assigner_;
         auto return_state = full_path_optimizer_->getNextGoal(
-        globalFrontierList, allocatedFrontier, abandonedFrontier, robotP, used_one_turn);
+        globalFrontierList, allocatedFrontier, abandonedFrontier, robotP, used_one_turn,
+        [cost_assigner](const geometry_msgs::msg::Point & point) {
+            return cost_assigner->excludes(point);
+        });
         if (abandonedFrontier) {
         blacklistFrontier(abandonedFrontier, config().blackboard);
         }
         if (return_state) {
         setOutput<FrontierPtr>("allocated_frontier", allocatedFrontier);
         } else {
-        LOG_INFO("Full path optimization failed.");
         EventLoggerInstance.endEvent("OptimizeFullPathBT", 0);
+        const bool any_left = std::any_of(
+            globalFrontierList.begin(), globalFrontierList.end(), [](const FrontierPtr & frontier) {
+            return frontier->isAchievable() && !frontier->isBlacklisted();
+            });
+        if (!any_left) {
+            // Every achievable frontier is at a reached or set-aside goal, so
+            // widen the search as when none was achievable, and finish at the
+            // limit.
+            LOG_INFO("Only frontiers at goals already reached or set aside are left.");
+            config().blackboard->set<ExplorationErrorCode>(
+            "error_code_id", ExplorationErrorCode::NO_ACHIEVABLE_FRONTIERS_LEFT);
+            return BT::NodeStatus::FAILURE;
+        }
+        LOG_INFO("Full path optimization failed.");
         config().blackboard->set<ExplorationErrorCode>(
             "error_code_id", ExplorationErrorCode::FULL_PATH_OPTIMIZATION_FAILURE);
         return BT::NodeStatus::FAILURE;
@@ -91,10 +112,25 @@ namespace roadmap_explorer
             allocatedFrontier);
         config().blackboard->set<ExplorationErrorCode>(
             "error_code_id", ExplorationErrorCode::REFINED_PATH_COMPUTATION_FAILURE);
-        blacklistFrontier(allocatedFrontier, config().blackboard);
+        // A goal held through the lost grace was not in this search, so the
+        // failure may be as passing as the miss: drop it without blacklisting
+        // it for the session.
+        if (!full_path_optimizer_->goalMissing()) {
+            blacklistFrontier(allocatedFrontier, config().blackboard);
+        }
         // The recovery retry reuses this frontier list, so drop the goal and
-        // keep the retry from choosing the same frontier.
+        // keep the retry from choosing a frontier at it. The goal sent is the
+        // committed point, not a frontier of the list.
+        const auto & failed = allocatedFrontier->getGoalPoint();
+        const double radius =
+            parameterInstance.getValue<double>("fullPathOptimizer.goal_match_radius");
         allocatedFrontier->setBlacklisted(true);
+        for (auto & frontier : globalFrontierList) {
+            const auto & point = frontier->getGoalPoint();
+            if (std::hypot(point.x - failed.x, point.y - failed.y) <= radius) {
+            frontier->setBlacklisted(true);
+            }
+        }
         full_path_optimizer_->clearGoal();
         return BT::NodeStatus::FAILURE;
         }
@@ -110,6 +146,7 @@ namespace roadmap_explorer
     }
 
     std::shared_ptr<FullPathOptimizer> full_path_optimizer_;
+    std::shared_ptr<CostAssigner> cost_assigner_;
     std::shared_ptr<nav2_costmap_2d::Costmap2DROS> explore_costmap_ros_;
     std::shared_ptr<nav2_util::LifecycleNode> node_;
     };
@@ -131,6 +168,7 @@ namespace roadmap_explorer
                 name, 
                 config, 
                 context->full_path_optimizer,
+                context->cost_assigner,
                 context->explore_costmap_ros,
                 context->node);
         };

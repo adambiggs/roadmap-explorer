@@ -123,12 +123,33 @@ public:
    *   progress, and reset otherwise. The caller blacklists it.
    * @param robotP Current robot pose
    * @param used_one_turn Whether frontier path lengths come from the one-turn recovery
+   * @param excluded Whether a point may no longer be a goal (blacklisted or outside the
+   *   exploration boundary); the committed goal ends at once when it is
    * @return true if a valid next frontier was found, false otherwise
    */
   bool getNextGoal(
     std::vector<FrontierPtr> & frontier_list, FrontierPtr & nextFrontier,
     FrontierPtr & abandonedFrontier, geometry_msgs::msg::PoseStamped & robotP,
-    bool used_one_turn);
+    bool used_one_turn, const GoalCommitment::Excluded & excluded = {});
+
+  /**
+   * @brief Updates the committed goal from a search that left no achievable frontier,
+   *   so an arrival or a loss is recorded when it happens rather than at the next goal
+   * @param frontier_list The search's frontiers, scored, none of them achievable
+   * @param robotP Current robot pose
+   */
+  void noteSearchWithoutGoal(
+    const std::vector<FrontierPtr> & frontier_list, const geometry_msgs::msg::PoseStamped & robotP,
+    const GoalCommitment::Excluded & excluded = {});
+
+  /**
+   * @brief Whether the goal getNextGoal last returned is held through the lost grace,
+   *   with no frontier found at it on that search
+   */
+  bool goalMissing() const
+  {
+    return goal_commitment_.missing();
+  }
 
   /**
    * @brief Ends the commitment to the current exploration goal
@@ -180,6 +201,10 @@ private:
   double calculatePathLength(std::vector<FrontierPtr> & path);
 
   GoalCommitment::Settings commitmentSettings() const;
+
+  // Logs a decision that ended the commitment.
+  void reportEnd(
+    const GoalCommitment::Decision & decision, const GoalCommitment::Settings & settings) const;
 
   void getFilteredFrontiers(
     std::vector<FrontierPtr> & frontier_list,

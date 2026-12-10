@@ -104,6 +104,10 @@ public:
 
   void updateBoundaryPolygon(geometry_msgs::msg::PolygonStamped & explore_boundary);
 
+  // Whether a frontier at this point would be refused: within the blacklist
+  // radius of a prohibited frontier, or outside the exploration boundary.
+  bool excludes(const geometry_msgs::msg::Point & point);
+
   bool populateFrontierCosts(std::shared_ptr<CalculateFrontierCostsRequest> requestData);
   bool populateFrontierCosts(std::shared_ptr<CalculateFrontierCostsRequest> requestData,
     const std::function<bool()> & canceled, bool & used_one_turn);

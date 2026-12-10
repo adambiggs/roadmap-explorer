@@ -24,10 +24,16 @@ namespace roadmap_explorer
 // Until lost_grace ends the last frontier seen there stays the goal, so a
 // frontier dropped by a single search does not change it.
 //
-// The goal counts as reached when it is lost with the robot within
-// reached_radius of where it was last seen. A frontier still there after
-// that is one the sensors cannot clear, so frontiers within match_radius of
-// a reached goal are not chosen again in the session.
+// The goal counts as reached when the planner rejects a frontier at it as
+// within reach of the robot, or when it stays lost for lost_grace with the
+// robot within reached_radius of where it was last seen. A frontier still
+// there after that is one the sensors cannot clear, so frontiers within
+// match_radius of a reached goal are neither chosen nor matched again in the
+// session.
+//
+// The goal ends at once, without grace, when a frontier at it is blacklisted
+// or the caller's excluded() rejects its point: Nav2 failed there, or it is
+// outside the exploration boundary.
 //
 // A goal given up for lack of progress is set aside for retry_cooldown
 // seconds, or until no other frontier is left, and is given up for good on
@@ -53,8 +59,10 @@ public:
                 // seen there while lost_grace lasts
     Lost,       // no achievable frontier has been left at the committed goal
                 // for lost_grace seconds
-    Reached,    // the goal was lost with the robot within reached_radius
-                // of it; frontiers near it are held back from now on
+    Reached,    // the robot arrived at the goal; frontiers near it are
+                // held back from now on
+    Excluded,   // a frontier at the goal is blacklisted, or excluded()
+                // rejects its point
     SetAside,   // frontier is the committed goal, which made no progress in time
     GivenUp,    // as SetAside, on the last allowed attempt; frontiers within
                 // match_radius of it or of the committed point are marked
@@ -68,6 +76,9 @@ public:
   };
 
   using Remaining = std::function<double(const FrontierPtr &)>;
+  // Whether a point may no longer be a goal: blacklisted, or outside the
+  // exploration boundary.
+  using Excluded = std::function<bool(const geometry_msgs::msg::Point &)>;
 
   // Throws RoadmapExplorerException naming the first invalid setting.
   static void validate(const Settings & settings);
@@ -79,10 +90,12 @@ public:
 
   // remaining gives the travel distance from the robot to a frontier, robot
   // is the robot's position, and now is a time in seconds. Any outcome but
-  // Kept ends the commitment.
+  // Kept ends the commitment. Call it on every search, also one that found
+  // no achievable frontier, so an arrival or a loss is seen when it happens.
   Decision keep(
     const std::vector<FrontierPtr> & frontiers, const Remaining & remaining,
-    const geometry_msgs::msg::Point & robot, double now, const Settings & settings);
+    const geometry_msgs::msg::Point & robot, double now, const Settings & settings,
+    const Excluded & excluded = {});
 
   void commit(const FrontierPtr & frontier, double remaining, double now);
 
@@ -91,6 +104,9 @@ public:
 
   void clear();
 
+  // Whether the last keep held the goal through grace with no frontier at it.
+  bool missing() const {return lost_at_.has_value();}
+
 private:
   struct SetAsideGoal
   {
@@ -98,6 +114,8 @@ private:
     int64_t attempts;
     double until;
   };
+
+  bool nearReached(const geometry_msgs::msg::Point & point, const Settings & settings) const;
 
   std::optional<geometry_msgs::msg::Point> anchor_;
   FrontierPtr last_;

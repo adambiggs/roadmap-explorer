@@ -295,6 +295,15 @@ uint16_t RoadmapExplorationBT::tickOnceWithSleep(const std::function<bool()> & c
     {
       LOG_ERROR(
         "Behavior Tree tick returned FAILURE due to no frontiers in current search radius.");
+      // No frontier at all is left at the committed goal either.
+      geometry_msgs::msg::PoseStamped robot;
+      if (blackboard->get<geometry_msgs::msg::PoseStamped>("latest_robot_pose", robot)) {
+        const auto cost_assigner = cost_assigner_ptr_;
+        full_path_optimizer_->noteSearchWithoutGoal(
+          {}, robot, [cost_assigner](const geometry_msgs::msg::Point & point) {
+            return cost_assigner->excludes(point);
+          });
+      }
       if (!incrementFrontierSearchDistance()) {
         LOG_INFO("No frontiers within the maximum search distance: exploration is complete.");
         return_value = ExploreActionResult::NO_MORE_REACHABLE_FRONTIERS;

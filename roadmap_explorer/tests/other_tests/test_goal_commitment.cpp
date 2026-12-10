@@ -40,10 +40,12 @@ class GoalCommitmentTest : public ::testing::Test
 protected:
   GoalCommitment::Decision keep(
     const std::vector<FrontierPtr> & frontiers, double now,
-    const GoalCommitment::Settings & settings = kSettings, geometry_msgs::msg::Point robot = at(0, 0))
+    const GoalCommitment::Settings & settings = kSettings, geometry_msgs::msg::Point robot = at(0, 0),
+    const GoalCommitment::Excluded & excluded = {})
   {
     return commitment_.keep(
-      frontiers, [this](const FrontierPtr & f) {return remaining_.at(f);}, robot, now, settings);
+      frontiers, [this](const FrontierPtr & f) {return remaining_.at(f);}, robot, now, settings,
+      excluded);
   }
 
   GoalCommitment commitment_;
@@ -90,10 +92,8 @@ TEST_F(GoalCommitmentTest, LosesTheGoalWhenNoAchievableFrontierIsLeftAtIt)
   commitment_.commit(goal, 3.0, 0.0);
   auto unreachable = frontier(3.1, 0.0);
   unreachable->setAchievability(false);
-  auto blacklisted = frontier(2.9, 0.0);
-  blacklisted->setBlacklisted(true);
 
-  const auto decision = keep({unreachable, blacklisted, frontier(-3.0, 0.0)}, 1.0);
+  const auto decision = keep({unreachable, frontier(-3.0, 0.0)}, 1.0);
   EXPECT_EQ(decision.outcome, Outcome::Lost);
   EXPECT_EQ(decision.frontier, goal);
   EXPECT_EQ(keep({frontier(3.0, 0.0)}, 2.0).outcome, Outcome::None);
@@ -273,7 +273,61 @@ TEST_F(GoalCommitmentTest, LosesTheGoalAtOnceWhenItIsBlacklisted)
   commitment_.commit(frontier(5.0, 0.0), 5.0, 0.0);
   auto failed = frontier(5.1, 0.0);
   failed->setBlacklisted(true);
-  EXPECT_EQ(keep({failed}, 1.0, kGrace).outcome, Outcome::Lost);
+  EXPECT_EQ(keep({failed}, 1.0, kGrace).outcome, Outcome::Excluded);
+}
+
+TEST_F(GoalCommitmentTest, EndsAtOnceWhenItsPointIsExcluded)
+{
+  commitment_.commit(frontier(5.0, 0.0), 5.0, 0.0);
+  auto other = frontier(-3.0, 0.0);
+  remaining_ = {{other, 3.0}};
+  // Blacklisted by an earlier Nav2 failure, or outside a new boundary, with
+  // no frontier found there on this search.
+  const auto outside = [](const geometry_msgs::msg::Point & p) {return p.x > 4.0;};
+  EXPECT_EQ(keep({other}, 1.0, kGrace, at(0, 0), outside).outcome, Outcome::Excluded);
+  EXPECT_EQ(keep({other}, 2.0, kGrace).outcome, Outcome::None);
+}
+
+TEST_F(GoalCommitmentTest, ANearbyMissIsNotAnArrival)
+{
+  auto goal = frontier(5.0, 0.0);
+  commitment_.commit(goal, 5.0, 0.0);
+  auto other = frontier(-3.0, 0.0);
+  remaining_ = {{other, 6.0}};
+  // 1.4 m short, beyond the planner's closeness rejection, one search misses it.
+  const auto near = at(3.6, 0.0);
+  EXPECT_EQ(keep({other}, 1.0, kGrace, near).outcome, Outcome::Kept);
+  auto back = frontier(5.0, 0.1);
+  remaining_[back] = 1.4;
+  const auto decision = keep({other, back}, 2.0, kGrace, near);
+  EXPECT_EQ(decision.outcome, Outcome::Kept);
+  EXPECT_EQ(decision.frontier, back);
+
+  // Gone for the whole grace with the robot there: reached.
+  EXPECT_EQ(keep({other}, 3.0, kGrace, near).outcome, Outcome::Kept);
+  EXPECT_EQ(keep({other}, 6.0, kGrace, near).outcome, Outcome::Reached);
+  auto again = frontier(5.0, 0.0);
+  commitment_.holdBack({again, other}, 7.0, kGrace);
+  EXPECT_TRUE(again->isBlacklisted());
+}
+
+TEST_F(GoalCommitmentTest, DoesNotFollowItsFrontierIntoAReachedRegion)
+{
+  commitment_.commit(frontier(5.0, 0.0), 5.0, 0.0);
+  auto close = frontier(5.0, 0.1);
+  close->setAchievability(false);
+  close->setWithinReach(true);
+  ASSERT_EQ(keep({close}, 1.0, kGrace, at(4.5, 0.0)).outcome, Outcome::Reached);
+
+  // The next goal starts just outside the reached region and its frontier
+  // drifts into it.
+  commitment_.commit(frontier(6.2, 0.0), 1.7, 2.0);
+  auto drifted = frontier(5.9, 0.0);
+  remaining_ = {{drifted, 1.4}};
+  const auto decision = keep({drifted}, 3.0, kGrace, at(4.5, 0.0));
+  EXPECT_EQ(decision.outcome, Outcome::Kept);
+  EXPECT_NE(decision.frontier, drifted);
+  EXPECT_TRUE(commitment_.missing());
 }
 
 TEST_F(GoalCommitmentTest, DoesNotReturnToAReachedGoal)
@@ -283,6 +337,7 @@ TEST_F(GoalCommitmentTest, DoesNotReturnToAReachedGoal)
   // Within 1 m the explorer no longer finds the frontier achievable.
   auto close = frontier(5.0, 0.1);
   close->setAchievability(false);
+  close->setWithinReach(true);
   const auto decision = keep({close}, 10.0, kGrace, at(4.1, 0.0));
   EXPECT_EQ(decision.outcome, Outcome::Reached);
   EXPECT_EQ(decision.frontier, goal);

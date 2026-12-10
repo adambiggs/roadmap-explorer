@@ -21,6 +21,7 @@
 
 #include "roadmap_explorer/bt_plugins/ProcessFrontierCostsPlugin.hpp"
 #include "roadmap_explorer/CostAssigner.hpp"
+#include "roadmap_explorer/FullPathOptimizer.hpp"
 #include "roadmap_explorer/Parameters.hpp"
 #include <pluginlib/class_list_macros.hpp>
 #include <geometry_msgs/msg/polygon_stamped.hpp>
@@ -34,11 +35,13 @@ namespace roadmap_explorer
         const std::string & name, const BT::NodeConfiguration & config,
         std::shared_ptr<nav2_costmap_2d::Costmap2DROS> explore_costmap_ros,
         std::shared_ptr<CostAssigner> cost_assigner_ptr,
+        std::shared_ptr<FullPathOptimizer> full_path_optimizer,
         std::shared_ptr<nav2_util::LifecycleNode> ros_node_ptr)
     : BT::SyncActionNode(name, config)
     {
         explore_costmap_ros_ = explore_costmap_ros;
         cost_assigner_ptr_ = cost_assigner_ptr;
+        full_path_optimizer_ = full_path_optimizer;
         ros_node_ptr_ = ros_node_ptr;
         LOG_INFO("ProcessFrontierCostsBT Constructor");
     }
@@ -97,6 +100,14 @@ namespace roadmap_explorer
         }
         if (!atleast_one_achievable_frontier) {
         LOG_DEBUG("No achievable frontiers left. Exiting.");
+        // The committed goal's frontier may have been dropped as within reach,
+        // or be gone: record that now, not when a goal is next chosen.
+        const auto cost_assigner = cost_assigner_ptr_;
+        full_path_optimizer_->noteSearchWithoutGoal(
+            frontierCostsRequestPtr->frontier_list, frontierCostsRequestPtr->start_pose,
+            [cost_assigner](const geometry_msgs::msg::Point & point) {
+            return cost_assigner->excludes(point);
+            });
         config().blackboard->set<ExplorationErrorCode>(
             "error_code_id", ExplorationErrorCode::NO_ACHIEVABLE_FRONTIERS_LEFT);
         return BT::NodeStatus::FAILURE;
@@ -118,6 +129,7 @@ namespace roadmap_explorer
     std::shared_ptr<FrontierSearchBase> frontierSearchPtr_;
     std::shared_ptr<nav2_costmap_2d::Costmap2DROS> explore_costmap_ros_;
     std::shared_ptr<CostAssigner> cost_assigner_ptr_;
+    std::shared_ptr<FullPathOptimizer> full_path_optimizer_;
     std::shared_ptr<nav2_util::LifecycleNode> ros_node_ptr_;
     };
         
@@ -140,6 +152,7 @@ namespace roadmap_explorer
                 config, 
                 context->explore_costmap_ros,
                 context->cost_assigner,
+                context->full_path_optimizer,
                 context->node);
         };
         factory.registerBuilder<ProcessFrontierCostsBT>("ProcessFrontierCosts", builder);

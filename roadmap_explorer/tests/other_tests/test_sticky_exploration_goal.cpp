@@ -147,6 +147,7 @@ TEST_F(StickyExplorationGoalTest, DoesNotTurnBackToAFrontierItReached)
   robot_.pose.position.x = 12.2;
   auto arrived = search(1);
   arrived.front()->setAchievability(false);
+  arrived.front()->setWithinReach(true);
   ASSERT_FALSE(east(next(arrived)));
 
   robot_.pose.position.x = 11.0;
