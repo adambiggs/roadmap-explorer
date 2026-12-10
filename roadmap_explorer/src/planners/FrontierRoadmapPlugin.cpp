@@ -76,6 +76,7 @@ void PluginFrontierRoadmap::scoreFrontier(const geometry_msgs::msg::Pose & start
       start_pose_w.position.x - goal_point_w->getGoalPoint().x,
       2) + pow(start_pose_w.position.y - goal_point_w->getGoalPoint().y, 2));
   if (length_to_frontier < closeness_rejection_threshold_) {
+    goal_point_w->setWithinReach(true);
     goal_point_w->setAchievability(false);
     goal_point_w->setPathLength(std::numeric_limits<double>::max());
     goal_point_w->setPathLengthInM(std::numeric_limits<double>::max());
@@ -118,6 +119,7 @@ void PluginFrontierRoadmap::scoreFrontier(const geometry_msgs::msg::Pose & start
 
   // if path length is less than closeness threshold, set to unachievable
   if (path_length.path_length_m < closeness_rejection_threshold_) {
+    goal_point_w->setWithinReach(true);
     goal_point_w->setAchievability(false);
     goal_point_w->setPathLength(std::numeric_limits<double>::max());
     goal_point_w->setPathLengthInM(std::numeric_limits<double>::max());

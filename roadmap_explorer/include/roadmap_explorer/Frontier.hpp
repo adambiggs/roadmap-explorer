@@ -86,6 +86,9 @@ private:
   std::shared_ptr<double> path_heading;
   std::shared_ptr<bool> is_achievable;
   std::shared_ptr<bool> is_blacklisted;
+  // Rejected because the robot is closer to it than the planner's
+  // closeness_rejection_threshold: the robot has arrived there.
+  std::shared_ptr<bool> is_within_reach;
 
   // Individual costs
   std::shared_ptr<std::map<std::string, double>> costs;
@@ -122,6 +125,8 @@ public:
 
   void setBlacklisted(bool value);
 
+  void setWithinReach(bool value);
+
   bool operator==(const Frontier & other) const;
 
   size_t getUID() const;
@@ -147,6 +152,8 @@ public:
   bool isAchievable() const;
 
   bool isBlacklisted() const;
+
+  bool isWithinReach() const;
 
   bool isFrontierNull() const;
 

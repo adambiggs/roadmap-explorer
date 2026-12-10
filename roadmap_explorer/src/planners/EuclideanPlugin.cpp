@@ -61,6 +61,7 @@ void EuclideanDistancePlugin::setPlanForFrontier(
       start_point_w.x - goal_point_w->getGoalPoint().x,
       2) + pow(start_point_w.y - goal_point_w->getGoalPoint().y, 2));
   if (length_to_frontier < closeness_rejection_threshold_) {
+    goal_point_w->setWithinReach(true);
     goal_point_w->setAchievability(false);
     goal_point_w->setPathLength(std::numeric_limits<double>::max());
     goal_point_w->setPathLengthInM(std::numeric_limits<double>::max());

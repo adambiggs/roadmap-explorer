@@ -36,6 +36,7 @@ Frontier::Frontier()
   path_heading = nullptr;
   is_achievable = std::make_shared<bool>(true);
   is_blacklisted = std::make_shared<bool>(false);
+  is_within_reach = std::make_shared<bool>(false);
   costs = nullptr;
   weighted_cost = nullptr;
 }
@@ -107,6 +108,11 @@ void Frontier::setAchievability(bool value)
 void Frontier::setBlacklisted(bool value)
 {
   setValue(is_blacklisted, value);
+}
+
+void Frontier::setWithinReach(bool value)
+{
+  setValue(is_within_reach, value);
 }
 
 // Equality operator definition
@@ -222,6 +228,11 @@ bool Frontier::isBlacklisted() const
     throw RoadmapExplorerException("Is blacklisted property is null");
   }
   return *is_blacklisted;
+}
+
+bool Frontier::isWithinReach() const
+{
+  return is_within_reach && *is_within_reach;
 }
 
 bool Frontier::isFrontierNull() const
