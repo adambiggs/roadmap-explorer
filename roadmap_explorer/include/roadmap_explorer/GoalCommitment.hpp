@@ -86,6 +86,9 @@ public:
 
   void commit(const FrontierPtr & frontier, double remaining, double now);
 
+  // The point the goal was committed to, while there is a goal.
+  const std::optional<geometry_msgs::msg::Point> & committedPoint() const {return anchor_;}
+
   void clear();
 
 private:

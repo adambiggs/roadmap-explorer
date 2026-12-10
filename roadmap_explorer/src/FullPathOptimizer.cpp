@@ -20,6 +20,7 @@
 */
 
 
+#include <cmath>
 #include <vector>
 #include <algorithm>
 #include <limits>
@@ -430,7 +431,24 @@ bool FullPathOptimizer::getNextGoal(
   switch (decision.outcome) {
     case GoalCommitment::Outcome::Kept:
       LOG_DEBUG("Keeping exploration goal " << decision.frontier);
-      nextFrontier = decision.frontier;
+      // Drive to the committed point, not to the frontier matched there this
+      // search. Any frontier within goal_match_radius of it matches, so the
+      // matched point can swing up to twice that radius between searches, and
+      // each swing was sent to Nav2 as a goal update that turned the robot
+      // around. The match only shows that the goal's frontier is still there.
+      {
+        const auto & matched = decision.frontier;
+        auto held = std::make_shared<Frontier>();
+        held->setUID(matched->getUID());
+        held->setSize(matched->getSize());
+        held->setGoalPoint(*goal_commitment_.committedPoint());
+        const auto & q = matched->getGoalOrientation();
+        held->setGoalOrientation(
+          std::atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z)));
+        held->setPathLength(matched->getPathLength());
+        held->setPathLengthInM(matched->getPathLengthInM());
+        nextFrontier = held;
+      }
       if (rosVisualizerInstance.getNumSubscribers("full_path") > 0) {
         nav_msgs::msg::Path keptPath;
         keptPath.header.frame_id = "map";
